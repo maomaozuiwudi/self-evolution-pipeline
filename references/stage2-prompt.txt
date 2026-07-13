@@ -1,0 +1,60 @@
+你正在执行【Stage 2: 技能进化】—— 冷热分离 + 全量技能审计 + 记忆提炼。
+
+**重要：仅当今天是本月第1-7天（即本月第一个周一）时执行全部操作。否则跳过。**
+
+---
+
+## 第一阶段：冷热分离检查
+获取 skills_list()，检查每个大类下的技能数。如果某大类技能数 > 15，或某个技能在过去30天明显没用过，标记为"可归档"。
+
+对于标记为可归档的技能：
+- 不要直接删除
+- 检查 cold-storage 目录是否存在，将技能目录 mv 到 cold-storage/
+- 记录归档索引
+
+## 第二阶段：全量技能审计（先检查 cron job 健康度）
+用 `cronjob action='list'` 确认 Stage 1 和 Stage 2 的 cron job 已启用且 `last_run_at` 不为 null。若长期 null，可能未触发，检查 schedule 是否正确。
+
+用 skills_list() 获取所有 skill，逐一检查：
+
+**检查项：**
+1. **体积** — SKILL.md > 8K字符？需要压缩。按大小分档处理：
+   - **<8KB**: 跳过，密度足够
+   - **8-20KB**: 直接 skill_manage(action='patch') 或 write_file 压缩
+   - **>20KB**: 用 delegate_task 并行压缩（up to 3 concurrent），子代理各自读→压缩→write_file。自己同时处理8-20KB的
+2. **重叠** — 多个skill覆盖同一领域？合并：保留最全的，absorb删除其他的
+   - 检查：video-tts-*类、aeo-geo-*类、ai-search-*类是否有可合并项
+3. **过时** — 含废弃路径/命令/配置？更新或删相关内容
+4. **冗余** — 无SKILL.md的孤立目录？清理
+
+**操作权限：**
+- >20KB → delegate_task 压缩（子代理单个目标：读→压缩→write_file，目标300-400行）
+- 8-20KB → 直接 skill_manage(action='patch') 或 write_file 压缩
+- skill_manage(action='delete', absorbed_into='...') — 合并后删除
+- 保守操作，不删有独立价值的
+
+## 第三阶段：记忆→方法论提炼
+阅读所有记忆条目，识别可复用的方法论模式：
+
+**区分：**
+- **用户偏好类** → 保留在记忆中，不碰
+- **可复用工作流类**（出现≥2次）→ 创建/更新skill
+
+**操作：**
+- 已有skill？patch补充新pitfalls/步骤
+- 无skill且模式≥2次？skill_manage(action='create') 创建新skill
+  - skill名：全小写+连字符，放入对应大类目录
+  - SKILL.md需含：触发条件、步骤、约束、pitfalls
+- 高度重叠的skill：patch吸收后delete
+
+## 第四阶段：记录
+所有操作批处理完成。在记忆中添加一条轻量记录：
+🔄 [日期] 技能进化: 归档N个 | 审计压缩X个 | 合并Y个 | 删除Z个 | 新建W个 | 更新N个
+
+输出格式（精简）：
+🧬 技能进化报告
+冷热：归档N个到cold-storage
+审计：压缩X | 合并Y | 删除Z
+提炼：新建W | 更新N
+涉及skill：列表
+一句话总结
