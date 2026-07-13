@@ -340,11 +340,15 @@ cronjob action=create name="Stage2-技能进化" \
 - **5个Git克隆仓库移出skills目录**（不是skill）
 - **3份插件开发文档合并为1份**（plugin-development-workflow吸收hermes-plugin-dev + hermes-plugin-development）
 
-### 实际cron job IDs（2026-07-13 重建，因 jobs.json 损坏）
-```
+### 实际cron job IDs（2026-07-13 重建）
+
+```bash
+# 当前活跃 job ID（2026-07-13 因 cron DB 损坏重建）
 Stage 1: 26d4d271497b  (记忆整合，每周一09:00)
-Stage 2: 待重建         (技能进化，每月第一周一10:00，context_from=Stage1)
+Stage 2: 8267f2d9cae9  (技能进化，每月第一周一10:00)
 ```
+
+⚠️ cron jobs.json 可能因写入异常被空字节填满而损坏，损坏后 cron job 静默不跑。详见「Cron 数据库损坏检测与恢复」。
 后续迭代更新时参考这些ID做 update/run。
 
 ### 冷存储索引
@@ -383,19 +387,29 @@ Stage 2: 待重建         (技能进化，每月第一周一10:00，context_fro
 
 ### Stage 1 预检
 
+### Stage 1 预检
+
 **2026-07-06 坑：** `memory_enabled: false` 时 Stage 1 跑完日志显示**0条整合**，不是 bug——记忆系统根本没开。
 
-**2026-07-13 坑：** cron jobs.json 损坏时 Stage 1 静默不跑，用户质问\"为什么没跑\"。cron DB 损坏不会主动报错，需要手动检测。
+**2026-07-13 坑：** cron jobs.json 损坏时 Stage 1 静默不跑，用户质问「为什么没跑」。cron DB 损坏不会主动报错，需要手动检测。
 
 ```bash
 # 检查 memory 是否启用
 grep memory_enabled ~/AppData/Local/hermes/config.yaml
 # 期望输出: memory_enabled: true
-# 如为 false，修完再跑 Stage 1
+# 如为 false，修完再跑 Stage 1:
 # hermes config set memory.memory_enabled true
 
 # 检查 cron 数据库是否健康
 cronjob action='list' 2>&1
+# 如报 "Cron database corrupted" → 按「Cron 数据库损坏检测与恢复」修复
+# 或查 ticker 状态
+cat ~/AppData/Local/hermes/cron/ticker_heartbeat
+cat ~/AppData/Local/hermes/cron/ticker_last_success
+# 两时间戳相差 >6h → cron 长期未成功执行
+```
+
+memory 关着时 Stage 1 不报错也不警告，静默返回 0。跑之前看一眼 config 是唯一预防手段。
 # 如报 "Cron database corrupted" → 按本节「Cron 数据库损坏检测与恢复」修复
 # 或查 ticker 状态
 cat ~/AppData/Local/hermes/cron/ticker_heartbeat
@@ -481,6 +495,50 @@ cronjob action='list'
 如果 `last_run_at: null` 且已过触发时间：
 1. 检查 cron daemon 是否在运行：`hermes cron status`
 2. 手动触发测试：`cronjob action='run' job_id=<id>`
+3. 确认 prompt 不含硬编码的过时内容
+
+## 🚨 Cron 数据库损坏检测与恢复
+
+### 症状
+
+cron job 应该触发但未触发时，用以下信号检测：
+
+| 信号 | 检测命令 | 正常状态 | 损坏状态 |
+|------|---------|---------|---------|
+| cron list 报错 | `cronjob action='list'` | 返回 job 列表 | "Cron database corrupted and unrepairable" |
+| ticker 存活但无推进 | `cat cron/ticker_heartbeat` vs `cron/ticker_last_success` | 两时间戳接近 | last_success 比 heartbeat 早 >6小时 |
+| jobs.json 损坏 | `cat cron/jobs.json | head -1` | 有效 JSON | 空字节/乱码/空文件 |
+
+关联日志信号：gateway 状态显示 "no tick has succeeded in Ns ⚠" 且 N > 3600。
+
+### 修复步骤
+
+```bash
+# 1. 确认 cron 目录位置
+ls ~/AppData/Local/hermes/cron/
+# → jobs.json  output/  ticker_heartbeat  ticker_last_success
+
+# 2. 删除损坏的 jobs.json（Hermes 会自动重建空库）
+rm ~/AppData/Local/hermes/cron/jobs.json
+
+# 3. 重新创建 cron job（prompt 从 references/ 取）
+cronjob action=create name="Stage1-每周记忆整合" schedule="0 9 * * 1" prompt="..." deliver="origin"
+cronjob action=create name="Stage2-技能进化" schedule="0 10 * * 1" prompt="..." deliver="origin"
+
+# 4. 验证重建成功
+cronjob action='list'
+# Stage 1 next_run_at 应为下周一 09:00
+
+# 5. 补跑今天漏掉的 stage
+cronjob action='run' job_id=<stage1_id>
+```
+
+### 预防
+
+- cron job 创建后检查 `last_run_at` 字段，不应长期为 null
+- 用户问「为什么没跑」时，先查 cron DB 再查其他原因
+- jobs.json 损坏没有备份可恢复，只能删除重建
+- 详细恢复记录见 `references/cron-db-recovery.md`
 3. 确认 prompt 不含硬编码的过时内容
 
 ## 🚨 Cron 数据库损坏检测与恢复

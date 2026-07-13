@@ -33,7 +33,16 @@ cronjob action='list'
 
 ## 恢复后的 job IDs
 
-- Stage 1: 26d4d271497b
+- Stage 1: 26d4d271497b (记忆整合，每周一 09:00)
+- Stage 2: 8267f2d9cae9 (技能进化，每月第一周一 10:00)
+
+## 补跑
+
+当天漏跑的 Stage 1 需要手动补跑：
+```bash
+cronjob action='run' job_id=26d4d271497b
+```
+首次因 WeChat 网络闪断投递失败，重试一次后成功。
 
 ## 预防
 
